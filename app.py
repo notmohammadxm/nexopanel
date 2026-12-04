@@ -545,6 +545,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/users":
             self.create_user(body)
             return
+        match = re.fullmatch(r"/api/users/(\d+)/reset-usage", path)
+        if match:
+            self.reset_usage(int(match.group(1)))
+            return
         self.json(404, {"error": "مسیر پیدا نشد."})
 
     def do_PATCH(self) -> None:
@@ -614,6 +618,24 @@ class Handler(BaseHTTPRequestHandler):
         signature = hmac.new(load_config()["session_secret"].encode(), payload.encode(), hashlib.sha256).hexdigest()
         cookie = f"nexo_session={payload}.{signature}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_SECONDS}"
         self.json(200, {"ok": True}, {"Set-Cookie": cookie})
+
+    def reset_usage(self, user_id: int) -> None:
+        stats = query_xray_stats()
+        if stats is None:
+            self.json(503, {"error": "آمار Xray فعلاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید."})
+            return
+        current_up, current_down = stats.get(f"nexo-user-{user_id}", (0, 0))
+        with db_connect() as db:
+            user = db.execute("SELECT id FROM users WHERE id=?", (user_id,)).fetchone()
+            if not user:
+                self.json(404, {"error": "کاربر پیدا نشد."})
+                return
+            db.execute(
+                """UPDATE users SET upload_bytes=0, download_bytes=0, last_up=?, last_down=? WHERE id=?""",
+                (current_up, current_down, user_id)
+            )
+            db.commit()
+        self.json(200, {"ok": True})
 
     def create_user(self, body: dict) -> None:
         name = str(body.get("name", "")).strip()
