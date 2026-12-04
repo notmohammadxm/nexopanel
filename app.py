@@ -272,16 +272,16 @@ def serialize_user(user: sqlite3.Row | dict) -> dict:
     }
 
 
-def query_xray_stats() -> dict[str, tuple[int, int]]:
+def query_xray_stats() -> dict[str, tuple[int, int]] | None:
     if not XRAY_BIN.exists():
-        return {}
+        return None
     try:
         result = subprocess.run(
             [str(XRAY_BIN), "api", "statsquery", "--server=127.0.0.1:10085", "-pattern", "user>>>"],
             capture_output=True, text=True, timeout=8
         )
         if result.returncode:
-            return {}
+            return None
         payload = json.loads(result.stdout)
         entries = payload.get("stat", payload.get("stats", []))
         values: dict[str, list[int]] = {}
@@ -298,13 +298,16 @@ def query_xray_stats() -> dict[str, tuple[int, int]]:
                 values[key][1] = int(item.get("value", 0))
         return {key: (pair[0], pair[1]) for key, pair in values.items()}
     except (OSError, ValueError, subprocess.SubprocessError, TypeError):
-        return {}
+        return None
 
 
 def traffic_worker() -> None:
     while True:
         try:
             stats = query_xray_stats()
+            if stats is None:
+                time.sleep(30)
+                continue
             changed = False
             with db_connect() as db:
                 rows = db.execute("SELECT * FROM users").fetchall()
@@ -563,15 +566,29 @@ class Handler(BaseHTTPRequestHandler):
             return
         user_id = int(match.group(1))
         with db_connect() as db:
-            cursor = db.execute("DELETE FROM users WHERE id=?", (user_id,))
+            row = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+            if not row:
+                self.json(404, {"error": "کاربر پیدا نشد."})
+                return
+            backup = dict(row)
+            db.execute("DELETE FROM users WHERE id=?", (user_id,))
             db.commit()
-        if not cursor.rowcount:
-            self.json(404, {"error": "کاربر پیدا نشد."})
-            return
         try:
             apply_xray_config()
             self.json(200, {"ok": True})
         except Exception as exc:
+            with db_connect() as db:
+                db.execute(
+                    """INSERT OR REPLACE INTO users
+                       (id,name,uuid,sub_token,enabled,created_at,expires_at,limit_bytes,
+                        upload_bytes,download_bytes,last_up,last_down)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    tuple(backup[k] for k in (
+                        "id","name","uuid","sub_token","enabled","created_at","expires_at",
+                        "limit_bytes","upload_bytes","download_bytes","last_up","last_down"
+                    ))
+                )
+                db.commit()
             self.json(500, {"error": str(exc)})
 
     def login(self, body: dict) -> None:
@@ -648,6 +665,7 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 self.json(404, {"error": "کاربر پیدا نشد."})
                 return
+            backup = dict(user)
             name = str(body.get("name", user["name"])).strip()
             if not name or len(name) > 48:
                 self.json(400, {"error": "نام کاربر نامعتبر است."})
@@ -674,6 +692,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             apply_xray_config()
         except Exception as exc:
+            with db_connect() as db:
+                db.execute(
+                    "UPDATE users SET name=?, limit_bytes=?, expires_at=?, enabled=? WHERE id=?",
+                    (backup["name"], backup["limit_bytes"], backup["expires_at"], backup["enabled"], user_id)
+                )
+                db.commit()
             self.json(500, {"error": str(exc)})
             return
         with db_connect() as db:
