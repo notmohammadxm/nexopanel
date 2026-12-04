@@ -9,14 +9,65 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Python syntax
-        run: python3 -m py_compile app.py tests/test_core.py
-      - name: Unit tests
-        run: python3 -m unittest discover -s tests -v
+      - name: Python syntax and unit tests
+        run: |
+          python3 -m py_compile app.py tests/test_core.py tests/generate_xray_config.py
+          python3 -m unittest discover -s tests -v
+      - name: Browser JavaScript syntax
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          html = Path("web/index.html").read_text()
+          scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+          assert scripts, "No inline application script found"
+          Path("/tmp/nexo-ui.js").write_text("\n".join(scripts))
+          PY
+          node --check /tmp/nexo-ui.js
       - name: Shell syntax
         run: |
           bash -n install.sh
           bash -n update.sh
+      - name: Xray configuration integration check
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -y
+          sudo apt-get install -y curl jq unzip openssl
+          case "$(dpkg --print-architecture)" in
+            amd64) XRAY_ASSET="Xray-linux-64.zip" ;;
+            arm64) XRAY_ASSET="Xray-linux-arm64-v8a.zip" ;;
+            *) echo "Unsupported runner architecture"; exit 1 ;;
+          esac
+          RELEASE_JSON="$(curl -fsSL https://api.github.com/repos/XTLS/Xray-core/releases/latest)"
+          XRAY_URL="$(jq -r --arg name "$XRAY_ASSET" '.assets[] | select(.name==$name) | .browser_download_url' <<<"$RELEASE_JSON" | head -n1)"
+          XRAY_SHA="$(jq -r --arg name "$XRAY_ASSET" '.assets[] | select(.name==$name) | .digest // empty' <<<"$RELEASE_JSON" | head -n1 | sed 's/^sha256://')"
+          test -n "$XRAY_URL"
+          curl -fL "$XRAY_URL" -o /tmp/xray.zip
+          if test -n "$XRAY_SHA"; then
+            echo "$XRAY_SHA  /tmp/xray.zip" | sha256sum -c -
+          fi
+          unzip -p /tmp/xray.zip xray > /tmp/xray
+          chmod +x /tmp/xray
+          KEY_OUTPUT="$(/tmp/xray x25519)"
+          PRIVATE_KEY="$(awk -F': ' '/^PrivateKey:|^Private key:/ {print $2; exit}' <<<"$KEY_OUTPUT")"
+          PUBLIC_KEY="$(awk -F': ' '/^Password/ {print $2; exit}' <<<"$KEY_OUTPUT")"
+          SHORT_ID="$(openssl rand -hex 8)"
+          test -n "$PRIVATE_KEY"
+          test -n "$PUBLIC_KEY"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+            -keyout /tmp/fallback.key -out /tmp/fallback.crt -days 1 \
+            -subj "/CN=localhost" -addext "subjectAltName=IP:127.0.0.1,DNS:localhost"
+          openssl s_server -quiet -accept 127.0.0.1:9443 -cert /tmp/fallback.crt \
+            -key /tmp/fallback.key -tls1_3 -www -alpn http/1.1 >/tmp/fallback.log 2>&1 &
+          FALLBACK_PID=$!
+          trap 'kill "$FALLBACK_PID" 2>/dev/null || true' EXIT
+          sleep 1
+          NEXO_TEST_PRIVATE_KEY="$PRIVATE_KEY" \
+          NEXO_TEST_PUBLIC_KEY="$PUBLIC_KEY" \
+          NEXO_TEST_SHORT_ID="$SHORT_ID" \
+            python3 tests/generate_xray_config.py > /tmp/nexo-xray.json
+          /tmp/xray run -test -config /tmp/nexo-xray.json
       - name: Check expected files
         run: |
           test -s web/index.html
