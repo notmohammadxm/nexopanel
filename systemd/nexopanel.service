@@ -1,0 +1,23 @@
+[Unit]
+Description=NexoPanel Web Management API
+After=network-online.target xray-nexo.service
+Wants=network-online.target
+Requires=xray-nexo.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/nexopanel
+ExecStart=/usr/bin/python3 /opt/nexopanel/app.py serve
+Restart=on-failure
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/etc/nexopanel /var/lib/nexopanel
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
