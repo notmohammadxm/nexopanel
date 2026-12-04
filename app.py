@@ -311,7 +311,7 @@ def traffic_worker() -> None:
             if stats is None:
                 time.sleep(30)
                 continue
-            changed = False
+            needs_apply = False
             with db_connect() as db:
                 rows = db.execute("SELECT * FROM users").fetchall()
                 for user in rows:
@@ -328,7 +328,6 @@ def traffic_worker() -> None:
                                last_up=?, last_down=? WHERE id=?""",
                             (max(0, delta_up), max(0, delta_down), current_up, current_down, user["id"])
                         )
-                        changed = True
                 db.commit()
 
                 rows = db.execute("SELECT * FROM users WHERE enabled=1").fetchall()
@@ -338,9 +337,9 @@ def traffic_worker() -> None:
                     over_quota = int(user["limit_bytes"]) > 0 and used >= int(user["limit_bytes"])
                     if expired or over_quota:
                         db.execute("UPDATE users SET enabled=0 WHERE id=?", (user["id"],))
-                        changed = True
+                        needs_apply = True
                 db.commit()
-            if changed:
+            if needs_apply:
                 # A restart is required to apply client removal; this briefly reconnects active users.
                 try:
                     apply_xray_config()
