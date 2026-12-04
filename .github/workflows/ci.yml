@@ -10,9 +10,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Python syntax
-        run: python3 -m py_compile app.py
+        run: python3 -m py_compile app.py tests/test_core.py
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -v
       - name: Shell syntax
-        run: bash -n install.sh
+        run: |
+          bash -n install.sh
+          bash -n update.sh
       - name: Check expected files
         run: |
           test -s web/index.html
