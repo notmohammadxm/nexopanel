@@ -7,6 +7,7 @@ import base64
 import datetime as dt
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -155,7 +156,7 @@ def build_xray_config() -> dict:
         "inbounds": [
             {
                 "tag": "vless-in",
-                "listen": "0.0.0.0",
+                "listen": "::" if ":" in cfg["server_ip"] else "0.0.0.0",
                 "port": int(cfg["vpn_port"]),
                 "protocol": "vless",
                 "settings": {
@@ -239,7 +240,9 @@ def reality_uri(user: sqlite3.Row | dict) -> str:
     name = quote(str(user["name"]), safe="")
     public_key = quote(cfg["public_key"], safe="")
     short_id = quote(cfg["short_id"], safe="")
-    address = cfg["server_ip"]
+    raw_address = cfg["server_ip"]
+    parsed_address = ipaddress.ip_address(raw_address)
+    address = f"[{raw_address}]" if parsed_address.version == 6 else raw_address
     port = int(cfg["vpn_port"])
     # The server intentionally advertises no SNI. An IP serverName makes Xray omit SNI.
     query = (
@@ -603,6 +606,8 @@ class Handler(BaseHTTPRequestHandler):
         if not verify_password(str(body.get("password", "")), load_config()["password_hash"]):
             self.json(401, {"error": "رمز عبور نادرست است."})
             return
+        with LOGIN_LOCK:
+            LOGIN_ATTEMPTS.pop(ip, None)
         token = secrets.token_urlsafe(32)
         expiry = int(time.time()) + SESSION_SECONDS
         payload = f"{token}.{expiry}"
