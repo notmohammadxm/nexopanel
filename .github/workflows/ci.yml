@@ -1,0 +1,21 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python syntax
+        run: python3 -m py_compile app.py
+      - name: Shell syntax
+        run: bash -n install.sh
+      - name: Check expected files
+        run: |
+          test -s web/index.html
+          test -s systemd/nexopanel.service
+          test -s systemd/xray-nexo.service
+          test -s systemd/nexo-fallback.service
