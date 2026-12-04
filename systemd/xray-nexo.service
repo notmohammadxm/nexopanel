@@ -1,0 +1,26 @@
+[Unit]
+Description=NexoPanel Xray-core (VLESS REALITY)
+After=network-online.target nexo-fallback.service
+Wants=network-online.target
+Requires=nexo-fallback.service
+
+[Service]
+Type=simple
+User=nexopanel
+Group=nexopanel
+ExecStartPre=/usr/local/bin/xray run -test -config /etc/nexopanel/xray.json
+ExecStart=/usr/local/bin/xray run -config /etc/nexopanel/xray.json
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=1048576
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadOnlyPaths=/etc/nexopanel
+ReadWritePaths=/var/lib/nexopanel
+
+[Install]
+WantedBy=multi-user.target
