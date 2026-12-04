@@ -1,0 +1,19 @@
+[Unit]
+Description=NexoPanel loopback TLS fallback target for REALITY
+After=network.target
+
+[Service]
+Type=simple
+User=nexopanel
+Group=nexopanel
+ExecStart=/usr/bin/openssl s_server -quiet -accept 127.0.0.1:9443 -cert /etc/nexopanel/fallback.crt -key /etc/nexopanel/fallback.key -tls1_3 -www -alpn http/1.1
+Restart=always
+RestartSec=1
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/etc/nexopanel
+
+[Install]
+WantedBy=multi-user.target
